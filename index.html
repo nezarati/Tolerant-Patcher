@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Patch apply (GitHub dark)</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#0f141b; --muted:#8b949e; --text:#c9d1d9; --border:#30363d; --accent:#58a6ff;
+    --code-bg:#161b22; --add-bg:#0f2d1a; --add-border:#2ea043; --del-bg:#2a1415; --del-border:#f85149; --ctx-bg:#0f1116;
+    --add-fg:#7ee787; --del-fg:#ffa198; --warn:#d29922; --error:#f85149; --ok:#2ea043; --btn:#21262d; --btn-hover:#30363d;
+    --hi-add:rgba(46,160,67,.22); --hi-del:rgba(248,81,73,.22);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{margin:0; background:var(--bg); color:var(--text); font:14px/1.4 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Ubuntu,Cantarell,Noto Sans,Arial}
+  header{display:flex; align-items:center; justify-content:space-between; padding:14px 18px; border-bottom:1px solid var(--border); background:var(--panel)}
+  header h1{margin:0; font-size:16px; font-weight:600}
+  header .meta{font-size:12px; color:var(--muted)}
+  main{display:flex; gap:14px; padding:14px; height:calc(100% - 58px)}
+  .col{background:var(--panel); border:1px solid var(--border); border-radius:8px; padding:12px; display:flex; flex-direction:column; gap:12px; min-height:0}
+  .left{width:420px; min-width:360px}
+  .right{flex:1; min-width:420px}
+
+  h2{margin:0; font-size:13px; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.04em}
+
+  .drop{border:1px dashed var(--border); border-radius:8px; padding:12px; background:var(--bg); display:flex; flex-direction:column; gap:8px}
+  .drop.highlight{border-color:var(--accent); box-shadow:0 0 0 3px rgba(88,166,255,.15) inset}
+  .drop button{width:100%; padding:10px 12px; background:var(--btn); color:var(--text); border:1px solid var(--border); border-radius:6px; cursor:pointer}
+  .drop button:hover{background:var(--btn-hover)}
+  .files{font-size:12px; color:var(--muted)}
+  .files strong{color:var(--text)}
+  .row{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+  .row .grow{flex:1}
+  .tag{display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border:1px solid var(--border); border-radius:999px; background:var(--bg); color:var(--muted); font-size:12px}
+  .tag.ok{color:var(--ok); border-color:rgba(46,160,67,.5)}
+  .tag.warn{color:var(--warn); border-color:rgba(210,153,34,.5)}
+  .tag.err{color:var(--error); border-color:rgba(248,81,73,.5)}
+  .actions{display:flex; gap:8px; flex-wrap:wrap}
+  .actions button{padding:10px 12px; background:var(--btn); color:var(--text); border:1px solid var(--border); border-radius:6px; cursor:pointer}
+  .actions button.primary{background:#1f6feb; border-color:#1f6feb}
+  .actions button:disabled{opacity:.6; cursor:not-allowed}
+  .hint{font-size:12px; color:var(--muted)}
+  .result-tabs{display:flex; gap:6px; border-bottom:1px solid var(--border)}
+  .tab{padding:8px 10px; cursor:pointer; border:1px solid transparent; border-top-left-radius:6px; border-top-right-radius:6px; color:var(--muted)}
+  .tab.active{color:var(--text); background:var(--code-bg); border-color:var(--border); border-bottom-color:transparent}
+  .panel{display:none; min-height:0}
+  .panel.active{display:block}
+  .summary{display:flex; gap:10px; flex-wrap:wrap}
+  .summary .item{font-size:12px; color:var(--muted)}
+  .summary .item strong{color:var(--text)}
+  .log{background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:8px; max-height:160px; overflow:auto; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; line-height:1.5}
+  .log .ok{color:var(--ok)} .log .warn{color:var(--warn)} .log .err{color:var(--error)}
+
+  .diff{display:grid; grid-template-columns: 60px 1fr 60px 1fr; gap:0; border:1px solid var(--border); border-radius:8px; overflow:auto;
+        font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:12px; max-height:60vh}
+  .diff .hdr{grid-column:1 / -1; background:var(--code-bg); color:var(--muted); padding:8px 10px; border-bottom:1px solid var(--border); position:sticky; top:0; z-index:1}
+  .cell{padding:2px 8px; white-space:pre; overflow:hidden; text-overflow:ellipsis; background:var(--ctx-bg); border-bottom:1px solid var(--border)}
+  .ln{color:var(--muted); background:var(--code-bg)}
+  .add{background:var(--add-bg); color:var(--add-fg); border-left:3px solid var(--add-border)}
+  .del{background:var(--del-bg); color:var(--del-fg); border-left:3px solid var(--del-border)}
+  .ctx{color:var(--text)}
+  .sticky{position:sticky; top:32px}
+  .notice{padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--muted); font-size:12px}
+  footer{padding:10px 14px; border-top:1px solid var(--border); background:var(--panel); display:flex; align-items:center; justify-content:space-between}
+  input[type="number"]{width:84px; padding:6px 8px; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px}
+  select{padding:6px 8px; background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:6px}
+  details{border:1px solid var(--border); border-radius:6px; padding:8px; background:var(--bg)}
+  details + details{margin-top:8px}
+  summary{cursor:pointer; color:var(--text)}
+  .kv{display:flex; flex-wrap:wrap; gap:10px; margin:6px 0 10px 0; font-size:12px; color:var(--muted)}
+  .kv .item{background:var(--code-bg); border:1px solid var(--border); border-radius:999px; padding:2px 8px}
+  .diag{background:var(--code-bg); border:1px solid var(--border); border-radius:6px; padding:8px; overflow:auto}
+  .line-add{background:var(--hi-add)}
+  .line-del{background:var(--hi-del)}
+  mark.ins{background:rgba(46,160,67,.35); color:inherit; padding:0 1px}
+  mark.del{background:rgba(248,81,73,.35); color:inherit; padding:0 1px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Patch apply — GitHub dark</h1>
+  <div class="meta">Drop a source file and a unified diff. Apply, explain, download.</div>
+</header>
+
+<main>
+  <section class="col left">
+    <h2>Inputs & options</h2>
+    <div id="dropSrc" class="drop">
+      <button id="pickSrc">Drop source file</button>
+      <div class="files" id="srcInfo">No file selected</div>
+      <input type="file" id="srcFile" hidden />
+    </div>
+    <div id="dropPatch" class="drop">
+      <button id="pickPatch">Drop patch file</button>
+      <div class="files" id="patchInfo">No file selected</div>
+      <input type="file" id="patchFile" hidden />
+    </div>
+
+    <div class="row">
+      <label class="tag"><input type="checkbox" id="fuzzy" checked/> Fuzzy match</label>
+      <label class="tag"><input type="checkbox" id="ignoreWs"/> Ignore whitespace</label>
+      <label class="tag"><input type="checkbox" id="ignoreCase"/> Ignore case</label>
+      <label class="tag"><input type="checkbox" id="normalizeNL"/> Normalize newlines</label>
+      <label class="tag"><input type="checkbox" id="looseCtx"/> Loose context</label>
+      <label class="tag"><input type="checkbox" id="autoOffset" checked/> Auto-offset</label>
+    </div>
+
+    <div class="row">
+      <label class="tag">Search window <input type="number" id="searchWindow" value="800" min="0" max="20000"/></label>
+      <label class="tag">Max mismatch % <input type="number" id="mismatchPct" value="30" min="0" max="100"/></label>
+      <label class="tag">Analyze top-K <input type="number" id="topK" value="3" min="0" max="20"/></label>
+      <label class="tag"><input type="checkbox" id="charLevel" checked/> Char-level highlights</label>
+      <label class="tag">Tab size
+        <select id="tabSize"><option>2</option><option selected>4</option><option>8</option></select>
+      </label>
+    </div>
+
+    <div class="actions">
+      <button id="apply" class="primary" disabled>Apply patch</button>
+      <button id="refresh" disabled>Refresh</button>
+      <button id="download" disabled>Download result</button>
+      <button id="reset">Reset</button>
+    </div>
+    <div class="hint">Every hunk reports applied, offset, or failure with a detailed diagnostic. The process never halts.</div>
+
+    <h2>Status</h2>
+    <div class="summary" id="summary">
+      <span class="item">Source: <strong>—</strong></span>
+      <span class="item">Patch: <strong>—</strong></span>
+      <span class="item">Hunks: <strong>—</strong></span>
+      <span class="item">Applied: <strong>—</strong></span>
+      <span class="item">Failed: <strong>—</strong></span>
+      <span class="item">Offsets: <strong>—</strong></span>
+    </div>
+    <div class="log" id="log" aria-live="polite"></div>
+  </section>
+
+  <section class="col right">
+    <h2>Preview & result</h2>
+    <div class="result-tabs">
+      <div class="tab active" data-tab="diff">Side-by-side diff</div>
+      <div class="tab" data-tab="report">Applied hunks</div>
+      <div class="tab" data-tab="errors">Errors</div>
+      <div class="tab" data-tab="raw">Patched text</div>
+    </div>
+
+    <div id="tab-diff" class="panel active">
+      <div class="diff" id="diffView">
+        <div class="hdr">Original vs Result</div>
+      </div>
+    </div>
+
+    <div id="tab-report" class="panel">
+      <div class="notice" id="report">No report yet.</div>
+    </div>
+
+    <div id="tab-errors" class="panel">
+      <div class="notice" id="errors">No errors.</div>
+    </div>
+
+    <div id="tab-raw" class="panel">
+      <div class="notice" id="raw">No result yet.</div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div>Tip: Use Loose context + larger window to diagnose big drifts. Details show the closest near-miss.</div>
+  <div class="row">
+    <span class="tag ok" id="footApplied">Applied 0</span>
+    <span class="tag err" id="footFailed">Failed 0</span>
+    <span class="tag" id="footOffset">Total offset 0</span>
+  </div>
+</footer>
+
+<script>
+(function(){
+  const $ = sel => document.querySelector(sel);
+  const $$ = sel => Array.from(document.querySelectorAll(sel));
+
+  let srcName = null, srcBytes = 0, srcText = "", srcNL = "\n";
+  let patchName = null, patchBytes = 0, patchText = "";
+  let resultText = "";
+  let lastReport = { hunks:[], applied:0, failed:0, totalOffset:0 };
+
+  // Elements
+  const pickSrc = $("#pickSrc"), pickPatch = $("#pickPatch");
+  const inSrc = $("#srcFile"), inPatch = $("#patchFile");
+  const dropSrc = $("#dropSrc"), dropPatch = $("#dropPatch");
+  const srcInfo = $("#srcInfo"), patchInfo = $("#patchInfo");
+  const btnApply = $("#apply"), btnRefresh = $("#refresh"), btnDownload = $("#download"), btnReset = $("#reset");
+  const fuzzy = $("#fuzzy"), ignoreWs = $("#ignoreWs"), ignoreCase = $("#ignoreCase"), normalizeNL = $("#normalizeNL");
+  const looseCtx = $("#looseCtx"), autoOffset = $("#autoOffset");
+  const searchWindow = $("#searchWindow"), mismatchPct = $("#mismatchPct"), topK = $("#topK"), charLevel = $("#charLevel"), tabSizeSel = $("#tabSize");
+  const logEl = $("#log"), summary = $("#summary");
+  const diffView = $("#diffView"), reportEl = $("#report"), errorsEl = $("#errors"), rawEl = $("#raw");
+  const footApplied = $("#footApplied"), footFailed = $("#footFailed"), footOffset = $("#footOffset");
+
+  // Tabs
+  $$(".tab").forEach(tab=>{
+    tab.addEventListener("click", ()=>{
+      $$(".tab").forEach(t=>t.classList.remove("active"));
+      tab.classList.add("active");
+      const id = tab.dataset.tab;
+      $$(".panel").forEach(p=>p.classList.remove("active"));
+      $("#tab-"+id).classList.add("active");
+    });
+  });
+
+  // File pickers
+  pickSrc.addEventListener("click", ()=>inSrc.click());
+  pickPatch.addEventListener("click", ()=>inPatch.click());
+  inSrc.addEventListener("change", async e=>{
+    if (!e.target.files.length) return;
+    await loadSource(e.target.files[0]);
+  });
+  inPatch.addEventListener("change", async e=>{
+    if (!e.target.files.length) return;
+    await loadPatch(e.target.files[0]);
+  });
+
+  // Drag & drop
+  setupDrop(dropSrc, loadSource);
+  setupDrop(dropPatch, loadPatch);
+
+  function setupDrop(zone, handler){
+    ["dragenter","dragover"].forEach(ev=>zone.addEventListener(ev, e=>{
+      e.preventDefault(); e.stopPropagation();
+      zone.classList.add("highlight");
+    }));
+    ["dragleave","drop"].forEach(ev=>zone.addEventListener(ev, e=>{
+      e.preventDefault(); e.stopPropagation();
+      zone.classList.remove("highlight");
+    }));
+    zone.addEventListener("drop", async e=>{
+      const file = e.dataTransfer.files?.[0];
+      if (file) await handler(file);
+    });
+  }
+
+  async function loadSource(file){
+    srcName = file.name; srcBytes = file.size;
+    const text = await file.text();
+    srcNL = detectNewline(text);
+    srcText = text;
+    srcInfo.innerHTML = `<strong>${escapeHtml(srcName)}</strong> (${fmtBytes(srcBytes)})`;
+    updateSummary();
+    checkReady();
+    appendLog("ok", `Loaded source: ${srcName} (${fmtBytes(srcBytes)})`);
+  }
+  async function loadPatch(file){
+    patchName = file.name; patchBytes = file.size;
+    patchText = await file.text();
+    patchInfo.innerHTML = `<strong>${escapeHtml(patchName)}</strong> (${fmtBytes(patchBytes)})`;
+    updateSummary();
+    checkReady();
+    appendLog("ok", `Loaded patch: ${patchName} (${fmtBytes(patchBytes)})`);
+  }
+
+  function checkReady(){
+    const ready = !!(srcText && patchText);
+    btnApply.disabled = !ready;
+    btnRefresh.disabled = !ready;
+  }
+
+  btnReset.addEventListener("click", ()=>{
+    srcName = srcText = patchName = patchText = resultText = "";
+    srcBytes = patchBytes = 0; srcNL = "\n";
+    inSrc.value = ""; inPatch.value = "";
+    srcInfo.textContent = "No file selected";
+    patchInfo.textContent = "No file selected";
+    btnApply.disabled = true; btnRefresh.disabled = true; btnDownload.disabled = true;
+    lastReport = { hunks:[], applied:0, failed:0, totalOffset:0 };
+    renderReport(); renderErrors(); renderRaw();
+    renderDiff([],[],[]);
+    logEl.textContent = "";
+    updateSummary();
+    footApplied.textContent = "Applied 0";
+    footFailed.textContent = "Failed 0";
+    footOffset.textContent = "Total offset 0";
+  });
+
+  btnApply.addEventListener("click", ()=> applyPatch());
+  btnRefresh.addEventListener("click", ()=> { if (srcText && patchText) applyPatch(); });
+  btnDownload.addEventListener("click", ()=>{
+    const name = suggestOutName(srcName);
+    const blob = new Blob([resultText], {type:"text/plain;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  });
+
+  function applyPatch(){
+    const parsed = parseUnifiedDiff(patchText);
+    const opts = {
+      fuzzy: $("#fuzzy").checked,
+      ignoreWhitespace: $("#ignoreWs").checked,
+      ignoreCase: $("#ignoreCase").checked,
+      normalizeNL: $("#normalizeNL").checked,
+      looseContext: $("#looseCtx").checked,
+      autoOffset: $("#autoOffset").checked,
+      searchWindow: clampInt(parseInt(searchWindow.value,10), 0, 20000),
+      mismatchPct: clampInt(parseInt(mismatchPct.value,10), 0, 100),
+      topK: clampInt(parseInt(topK.value,10), 0, 20),
+      charLevel: $("#charLevel").checked
+    };
+
+    let workingSrc = srcText;
+    if (opts.normalizeNL) workingSrc = workingSrc.replace(/\r\n/g, "\n");
+
+    const apply = applyHunks(workingSrc, parsed.hunks, opts);
+    resultText = apply.text.replace(/\n/g, srcNL);
+
+    lastReport = {
+      hunks: apply.hunkResults,
+      applied: apply.hunkResults.filter(h=>h.status==="applied").length,
+      failed: apply.hunkResults.filter(h=>h.status!=="applied").length,
+      totalOffset: apply.hunkResults.reduce((s,h)=>s+(h.offset||0), 0)
+    };
+
+    renderReport();
+    renderErrors(opts);
+    renderRaw();
+    renderDiff(
+      srcText.split(srcNL),
+      resultText.split(srcNL),
+      parsed.hunks,
+      { tabSize: parseInt(tabSizeSel.value,10) }
+    );
+    updateSummary(parsed.hunks.length, lastReport.applied, lastReport.failed, lastReport.totalOffset);
+
+    btnDownload.disabled = false;
+
+    appendLog(
+      lastReport.failed? "warn":"ok",
+      `Applied ${lastReport.applied}/${parsed.hunks.length} hunks` +
+      (lastReport.failed? `, ${lastReport.failed} failed`: "") +
+      (lastReport.totalOffset? `, total offset ${lastReport.totalOffset}`: "")
+    );
+  }
+
+  // Unified diff parser
+  function parseUnifiedDiff(text){
+    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    const hunks = [];
+    let i=0, current = null;
+
+    while (i<lines.length){
+      const line = lines[i];
+      if (line.startsWith("--- ") || line.startsWith("+++ ")){ i++; continue; }
+
+      const m = line.match(/^@@\s*\-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s*@@/);
+      if (m){
+        if (current) hunks.push(current);
+        current = {
+          header: line,
+          oStart: parseInt(m[1],10),
+          oCount: m[2]? parseInt(m[2],10) : 1,
+          nStart: parseInt(m[3],10),
+          nCount: m[4]? parseInt(m[4],10) : 1,
+          lines: []
+        };
+        i++; continue;
+      }
+
+      if (current){
+        if (line === "\\ No newline at end of file"){ i++; continue; }
+        if (/^[ +-]/.test(line)){
+          current.lines.push({ tag: line[0], text: line.slice(1) });
+          i++; continue;
+        } else {
+          hunks.push(current);
+          current = null;
+          continue;
+        }
+      }
+      i++;
+    }
+    if (current) hunks.push(current);
+    return { hunks };
+  }
+
+  // Apply hunks with tolerant matching and diagnostics
+  function applyHunks(srcText, hunks, opts){
+    const orig = srcText.split("\n");
+    const out = [];
+    const hunkResults = [];
+    let cursor = 0;
+    let cumulativeOffset = 0;
+
+    function norm(s){
+      let t = s;
+      if (opts.ignoreWhitespace) t = t.replace(/\s+/g," ");
+      if (opts.ignoreCase) t = t.toLowerCase();
+      return t;
+    }
+
+    for (let hi=0; hi<hunks.length; hi++){
+      const h = hunks[hi];
+      const expectedIndex = Math.max(0, h.oStart - 1 + cumulativeOffset);
+      const seq = h.lines.filter(l => l.tag !== "+").map(l => l.text);
+      const searchWin = opts.fuzzy ? opts.searchWindow : 0;
+
+      const fm = findMatchWithDiagnostics(orig, seq, expectedIndex, searchWin, norm, opts);
+
+      if (fm.index === -1){
+        const diag = buildDiagnostic(h, seq, expectedIndex, searchWin, fm, opts);
+        hunkResults.push({
+          index: hi, header: h.header, status: "failed", reason: "Context not found",
+          expectedLine: h.oStart, triedNear: expectedIndex+1, diagnostic: diag
+        });
+        appendLog("err", `Hunk ${hi+1}: failed — context not found near line ${h.oStart}`);
+        continue;
+      }
+
+      // Copy up to match
+      for (let i=cursor; i<fm.index; i++) out.push(orig[i] ?? "");
+
+      // Apply operations
+      let srcPtr = fm.index;
+      for (const l of h.lines){
+        if (l.tag === " "){ out.push(orig[srcPtr] ?? ""); srcPtr++; }
+        else if (l.tag === "-"){ srcPtr++; }
+        else if (l.tag === "+"){ out.push(l.text); }
+      }
+      cursor = srcPtr;
+
+      const offset = fm.index - (h.oStart - 1);
+      cumulativeOffset += offset + (h.nCount - h.oCount);
+
+      hunkResults.push({
+        index: hi, header: h.header, status: "applied",
+        offset, expectedLine: h.oStart, appliedAt: fm.index + 1,
+        diagnostic: buildDiagnostic(h, seq, expectedIndex, searchWin, fm, opts, true)
+      });
+      const offTxt = offset ? ` (offset ${offset>0?"+":""}${offset})` : "";
+      appendLog(offset ? "warn" : "ok", `Hunk ${hi+1}: applied${offTxt} at line ${fm.index+1}`);
+    }
+
+    // Remainder
+    for (let i=cursor; i<orig.length; i++) out.push(orig[i] ?? "");
+
+    return { text: out.join("\n"), hunkResults };
+  }
+
+  // Full diagnostics finder: returns best exact match or records best near-misses
+  function findMatchWithDiagnostics(orig, seq, expectedIndex, window, norm, opts){
+    const res = { index:-1, tried:{}, best:null, candidates:0 };
+    if (seq.length === 0){ res.index = expectedIndex; return res; }
+
+    const start = Math.max(0, expectedIndex - window);
+    const end = Math.min(orig.length, expectedIndex + window);
+
+    // Quick exact at expected
+    if (matchesAt(orig, seq, expectedIndex, norm, opts)) { res.index = expectedIndex; return res; }
+
+    // Candidate list by first-line filter (normalized)
+    const first = norm(seq[0] ?? "");
+    const cands = [];
+    for (let i=start; i<end; i++){
+      if (norm(orig[i] ?? "") === first) cands.push(i);
+    }
+    cands.sort((a,b)=>Math.abs(a-expectedIndex)-Math.abs(b-expectedIndex));
+    res.candidates = cands.length;
+
+    // Check candidates for full match; track best near miss using similarity
+    let best = { idx:-1, score:-1, details:null };
+    for (const idx of cands){
+      if (matchesAt(orig, seq, idx, norm, opts)) { res.index = idx; res.best = { idx, score:1 }; return res; }
+      const det = similarityBlock(orig, seq, idx, norm, opts);
+      if (det.score > best.score){ best = { idx, score: det.score, details: det }; }
+    }
+
+    // Fallback: sliding window sample (not filtered), only if nothing found
+    if (res.index === -1 && window > 0){
+      for (let i=start; i<end; i++){
+        if (matchesAt(orig, seq, i, norm, opts)) { res.index = i; res.best = { idx:i, score:1 }; return res; }
+        const det = similarityBlock(orig, seq, i, norm, opts);
+        if (det.score > best.score){ best = { idx:i, score: det.score, details: det }; }
+      }
+    }
+    res.best = best;
+    return res;
+  }
+
+  // Strict/loose line match
+  function matchesAt(orig, seq, idx, norm, opts){
+    let mismatches = 0;
+    const maxMis = opts.looseContext ? Math.ceil(seq.length * (opts.mismatchPct/100)) : 0;
+    for (let i=0; i<seq.length; i++){
+      const s = orig[idx+i];
+      if (s === undefined) return false;
+      if (norm(s) !== norm(seq[i])){
+        mismatches++;
+        if (mismatches > maxMis) return false;
+      }
+    }
+    return true;
+  }
+
+  // Compute block similarity and per-line diffs
+  function similarityBlock(orig, seq, idx, norm, opts){
+    let matches = 0;
+    const lines = [];
+    for (let i=0; i<seq.length; i++){
+      const a = orig[idx+i];
+      const b = seq[i];
+      if (a === undefined){ lines.push({a:"", b, equal:false, chars:null}); continue; }
+      const equal = norm(a) === norm(b);
+      if (equal) matches++;
+      const chars = opts.charLevel ? charDiff(a, b) : null;
+      lines.push({ a, b, equal, chars });
+    }
+    const score = seq.length ? matches / seq.length : 0;
+    return { score, lines };
+  }
+
+  // Char-level diff: simple LCS marking ins/del regions
+  function charDiff(a, b){
+    // LCS dynamic programming (trimmed for short lines)
+    const n=a.length, m=b.length;
+    const dp=Array.from({length:n+1},()=>new Array(m+1).fill(0));
+    for(let i=1;i<=n;i++) for(let j=1;j<=m;j++) dp[i][j] = a[i-1]===b[j-1]? dp[i-1][j-1]+1 : Math.max(dp[i-1][j], dp[i][j-1]);
+    // backtrack
+    let i=n, j=m, lcs=[];
+    while(i>0 && j>0){
+      if (a[i-1]===b[j-1]){ lcs.push(a[i-1]); i--; j--; }
+      else if (dp[i-1][j] >= dp[i][j-1]) i--;
+      else j--;
+    }
+    lcs = lcs.reverse().join("");
+    // build markup by walking strings against LCS
+    function mark(src, type){
+      let si=0, li=0, out="";
+      for(const ch of src){
+        if (li<lcs.length && ch===lcs[li]){ out += ch; li++; }
+        else { out += type==="a" ? `<mark del>${escapeHtml(ch)}</mark>` : `<mark class="ins">${escapeHtml(ch)}</mark>`; }
+        si++;
+      }
+      return out;
+    }
+    return { aHtml: mark(a,"a"), bHtml: mark(b,"b") };
+  }
+
+  // Build diagnostic object for rendering
+  function buildDiagnostic(h, seq, expectedIndex, window, fm, opts, applied=false){
+    const items = {
+      header: h.header || "",
+      expectedLine: h.oStart,
+      expectedIndex,
+      searchWindow: window,
+      options: {
+        fuzzy: opts.fuzzy, ignoreWhitespace: opts.ignoreWhitespace, ignoreCase: opts.ignoreCase,
+        normalizeNL: opts.normalizeNL, looseContext: opts.looseContext,
+        mismatchPct: opts.mismatchPct
+      },
+      candidatesTested: fm.candidates,
+      bestMatchIndex: fm.best?.idx ?? null,
+      bestMatchScore: fm.best?.score ?? null,
+      lines: fm.best?.details?.lines ?? [],
+      appliedAt: applied ? (fm.index + 1) : null
+    };
+    return items;
+  }
+
+  // Rendering
+  function renderReport(){
+    if (!lastReport.hunks.length){
+      reportEl.textContent = "No report yet.";
+      return;
+    }
+    const blocks = [];
+    lastReport.hunks.forEach((h, i)=>{
+      const status = h.status === "applied" ? "✔" : "✖";
+      const caption = h.status === "applied"
+        ? `${status} Hunk ${i+1}: applied at line ${h.appliedAt} (expected ${h.expectedLine}${h.offset?`, offset ${h.offset>0?"+":""}${h.offset}`:""})`
+        : `${status} Hunk ${i+1}: failed — ${h.reason} (expected near line ${h.expectedLine})`;
+      const diagHtml = h.diagnostic ? diagnosticHtml(h.diagnostic) : "";
+      blocks.push(`<details ${h.status!=="applied"?"open":""}><summary>${escapeHtml(caption)}</summary>${diagHtml}</details>`);
+    });
+    reportEl.innerHTML = blocks.join("");
+  }
+
+  function renderErrors(opts){
+    const failed = lastReport.hunks.filter(h=>h.status!=="applied");
+    if (!failed.length){
+      errorsEl.textContent = "No errors.";
+      return;
+    }
+    const blocks = failed.map((h,i)=>{
+      const cap = `Hunk ${h.index+1} failed — ${h.reason} (header: ${h.header || "@"})`;
+      const diagHtml = h.diagnostic ? diagnosticHtml(h.diagnostic) : "";
+      return `<details open><summary>${escapeHtml(cap)}</summary>${diagHtml}</details>`;
+    });
+    errorsEl.innerHTML = blocks.join("");
+  }
+
+  function diagnosticHtml(d){
+    const kv = (k,v)=>`<span class="item"><strong>${escapeHtml(k)}:</strong> ${escapeHtml(String(v))}</span>`;
+    const head = `
+      <div class="kv">
+        ${kv("Expected line", d.expectedLine)}
+        ${kv("Expected index", d.expectedIndex)}
+        ${kv("Search window", d.searchWindow)}
+        ${kv("Candidates tested", d.candidatesTested)}
+        ${kv("Best match index", d.bestMatchIndex ?? "—")}
+        ${kv("Best match score", d.bestMatchScore==null ? "—" : (d.bestMatchScore*100).toFixed(1)+"%")}
+        ${kv("Applied at", d.appliedAt ?? "—")}
+      </div>
+      <div class="kv">
+        ${kv("Fuzzy", d.options.fuzzy)}
+        ${kv("Ignore whitespace", d.options.ignoreWhitespace)}
+        ${kv("Ignore case", d.options.ignoreCase)}
+        ${kv("Normalize NL", d.options.normalizeNL)}
+        ${kv("Loose context", d.options.looseContext)}
+        ${kv("Max mismatch %", d.options.mismatchPct)}
+      </div>
+    `;
+    // Reconstruct expected lines (context+deletions)
+    const expectedLines = (d.lines && d.lines.length)
+      ? d.lines.map(x=>x.b)
+      : [];
+    // Build per-line comparison block
+    const rows = [];
+    if (d.lines && d.lines.length){
+      rows.push(`<div class="diag"><pre>`);
+      rows.push(`Legend: '-' expected (context/deletion), '+' source near best match`);
+      rows.push(``);
+      d.lines.forEach((ln, idx)=>{
+        const exp = ln.b ?? "";
+        const got = ln.a ?? "";
+        const equal = ln.equal;
+        const expDisp = ln.chars?.bHtml ? ln.chars.bHtml : escapeHtml(exp);
+        const gotDisp = ln.chars?.aHtml ? ln.chars.aHtml : escapeHtml(got);
+        rows.push(`${equal? " ":"!"} - ${expDisp}`);
+        rows.push(`${equal? " ":"!"} + ${gotDisp}`);
+        rows.push("");
+      });
+      rows.push(`</pre></div>`);
+    } else {
+      rows.push(`<div class="notice">No near-match details available.</div>`);
+    }
+    return head + rows.join("");
+  }
+
+  function renderRaw(){
+    if (!resultText){
+      rawEl.textContent = "No result yet.";
+      return;
+    }
+    const ts = parseInt(tabSizeSel.value,10) || 4;
+    const display = resultText.replace(/\t/g, " ".repeat(ts));
+    rawEl.innerHTML = `<pre style="margin:0; background:var(--code-bg); border:1px solid var(--border); padding:10px; border-radius:6px; overflow:auto">${escapeHtml(display)}</pre>`;
+  }
+
+  function renderDiff(origLines, newLines, hunks, opts={ tabSize:4 }){
+    diffView.innerHTML = `<div class="hdr">Original vs Result</div>`;
+    const delIdx = new Set();
+    const addIdx = new Set();
+
+    // Approximate mapping via re-match (visual only)
+    const o = origLines.slice();
+    for (const h of hunks){
+      const seq = h.lines.filter(l => l.tag !== "+").map(l => l.text);
+      const mi = findMatchVisual(o, seq, Math.max(0, h.oStart-1));
+      let ptr = mi === -1 ? Math.max(0, h.oStart-1) : mi;
+      let nPtr = ptr;
+      for (const l of h.lines){
+        if (l.tag === " "){ ptr++; nPtr++; }
+        else if (l.tag === "-"){ delIdx.add(ptr); ptr++; }
+        else if (l.tag === "+"){ addIdx.add(nPtr); nPtr++; }
+      }
+    }
+
+    const len = Math.max(origLines.length, newLines.length);
+    const tsSpaces = " ".repeat(opts.tabSize || 4);
+    const frag = document.createDocumentFragment();
+
+    for (let i=0; i<len; i++){
+      const oL = (origLines[i] ?? "").replace(/\t/g, tsSpaces);
+      const nL = (newLines[i] ?? "").replace(/\t/g, tsSpaces);
+
+      const lnL = document.createElement("div");
+      lnL.className = "cell ln sticky"; lnL.textContent = (i+1).toString(); frag.appendChild(lnL);
+
+      const left = document.createElement("div");
+      left.className = delIdx.has(i) ? "cell del" : "cell ctx";
+      left.textContent = oL; frag.appendChild(left);
+
+      const lnR = document.createElement("div");
+      lnR.className = "cell ln sticky"; lnR.textContent = (i+1).toString(); frag.appendChild(lnR);
+
+      const right = document.createElement("div");
+      right.className = addIdx.has(i) ? "cell add" : "cell ctx";
+      right.textContent = nL; frag.appendChild(right);
+    }
+
+    diffView.appendChild(frag);
+  }
+
+  function findMatchVisual(orig, seq, expected){
+    if (seq.length===0) return expected;
+    if (matchesAt(orig, seq, expected, s=>s, {looseContext:false,mismatchPct:0})) return expected;
+    // fallback small scan
+    const start = Math.max(0, expected-200), end = Math.min(orig.length, expected+200);
+    for (let i=start; i<end; i++){
+      if (matchesAt(orig, seq, i, s=>s, {looseContext:false,mismatchPct:0})) return i;
+    }
+    return -1;
+  }
+
+  function updateSummary(hunks=0, applied=0, failed=0, totalOffset=0){
+    summary.innerHTML = `
+      <span class="item">Source: <strong>${srcName? escapeHtml(srcName) : "—"}</strong></span>
+      <span class="item">Patch: <strong>${patchName? escapeHtml(patchName) : "—"}</strong></span>
+      <span class="item">Hunks: <strong>${hunks||"—"}</strong></span>
+      <span class="item">Applied: <strong>${applied||"—"}</strong></span>
+      <span class="item">Failed: <strong>${failed||"—"}</strong></span>
+      <span class="item">Offsets: <strong>${totalOffset||"—"}</strong></span>
+    `;
+    footApplied.textContent = `Applied ${applied||0}`;
+    footFailed.textContent = `Failed ${failed||0}`;
+    footOffset.textContent = `Total offset ${totalOffset||0}`;
+  }
+
+  // Utils
+  function appendLog(level, msg){
+    const line = document.createElement("div");
+    line.className = level;
+    const t = new Date().toLocaleTimeString();
+    line.textContent = `[${t}] ${msg}`;
+    logEl.appendChild(line);
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function detectNewline(s){
+    const rn = (s.match(/\r\n/g)||[]).length;
+    const n = (s.match(/(?<!\r)\n/g)||[]).length;
+    return rn > n ? "\r\n" : "\n";
+  }
+  function suggestOutName(name){
+    if (!name) return "patched.txt";
+    const dot = name.lastIndexOf(".");
+    if (dot<=0) return name + ".patched";
+    return name.slice(0,dot) + ".patched" + name.slice(dot);
+  }
+  function escapeHtml(s){
+    return s.replace(/[&<>"']/g, c=>({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+  }
+  function fmtBytes(n){
+    if (n<1024) return `${n} B`;
+    if (n<1024*1024) return `${(n/1024).toFixed(2)} KB`;
+    if (n<1024*1024*1024) return `${(n/1024/1024).toFixed(2)} MB`;
+    return `${(n/1024/1024/1024).toFixed(2)} GB`;
+  }
+  function clampInt(v, min, max){
+    if (!Number.isFinite(v)) return min;
+    return Math.min(max, Math.max(min, v|0));
+  }
+})();
+</script>
+</body>
+</html>
